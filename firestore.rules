@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isRoomOwner(roomId) {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid;
+    }
+
+    // Rahasia perangkat: diblokir total dari aplikasi klien (hanya Admin SDK)
+    match /deviceSecrets/{deviceId} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /rooms/{roomId} {
+      allow read: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      // Subcollection hasil penulisan backend: read-only untuk pemilik ruangan
+      match /readings/{readingId} {
+        allow read: if isRoomOwner(roomId);
+        allow write: if false;
+      }
+      match /hourlySummaries/{hourId} {
+        allow read: if isRoomOwner(roomId);
+        allow write: if false;
+      }
+      match /state/{docId} {
+        allow read: if isRoomOwner(roomId);
+        allow write: if false;
+      }
+      match /forecasts/{forecastId} {
+        allow read: if isRoomOwner(roomId);
+        allow write: if false;
+      }
+      match /recommendations/{dateId} {
+        allow read: if isRoomOwner(roomId);
+        allow write: if false;
+      }
+      match /forecastEvaluations/{evalId} {
+        allow read: if isRoomOwner(roomId);
+        allow write: if false;
+      }
+    }
+
+    match /devices/{deviceId} {
+      allow read: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      match /assignments/{assignmentId} {
+        allow read, write: if isSignedIn() &&
+          get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /models/{modelId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+  }
+}
