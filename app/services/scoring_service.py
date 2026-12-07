@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timedelta
 from typing import Any, Literal
 from app.core.config import settings
@@ -11,13 +12,19 @@ DEFAULT_WEIGHTS = {
     "humidity": 0.15,
 }
 
+# Batas ekstrem gelap (di bawah ini dianggap lampu mati / tidak layak belajar).
+# Sesuaikan ke 5.0-10.0 jika posisi pemasangan sensor tetap tinggi/menghadap bawah
+# sehingga bacaan ambient saat lampu menyala berada di bawah 15 lux.
+MIN_USABLE_LUX = 15.0
+
 
 def _clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, value))
 
 
 def score_temperature(temp_c: float, ventilation_type: VentilationType = "natural") -> float:
-    low, high = (24.0, 26.0) if ventilation_type == "ac" else (28.0, 30.0)
+    # Mode natural ideal di 24-30 °C agar udara pagi/hujan yang sejuk tidak terkena penalti
+    low, high = (24.0, 26.0) if ventilation_type == "ac" else (24.0, 30.0)
     if low <= temp_c <= high:
         return 100.0
     deviation = (low - temp_c) if temp_c < low else (temp_c - high)
@@ -32,10 +39,14 @@ def score_humidity(rh: float) -> float:
 
 
 def score_illuminance(lux: float) -> float:
+    if lux <= 0.0:
+        return 0.0
     if 300.0 <= lux <= 500.0:
         return 100.0
     if lux < 300.0:
-        return _clamp((lux / 300.0) * 100.0)
+        # Kurva logaritmik (Weber-Fechner) mengacu ke ambang ideal 300 lux
+        score = 100.0 * (math.log10(lux + 1.0) / math.log10(301.0))
+        return _clamp(score)
     return _clamp(100.0 - (lux - 500.0) * 0.1)
 
 
@@ -80,7 +91,7 @@ def has_extreme_parameter(
     min_temp = 20.0 if ventilation_type == "ac" else 22.0
     if temperature_c is not None and (temperature_c > max_temp or temperature_c < min_temp):
         return True
-    if illuminance_lux is not None and illuminance_lux < 100.0:
+    if illuminance_lux is not None and illuminance_lux < MIN_USABLE_LUX:
         return True
     if noise_dba is not None and noise_dba > 55.0:
         return True
@@ -95,7 +106,7 @@ def build_reason_text(
     ventilation_type: VentilationType = "natural",
 ) -> str:
     notes: list[str] = []
-    t_low, t_high = (24.0, 26.0) if ventilation_type == "ac" else (28.0, 30.0)
+    t_low, t_high = (24.0, 26.0) if ventilation_type == "ac" else (24.0, 30.0)
 
     if temperature_c is not None:
         if t_low <= temperature_c <= t_high:
@@ -103,7 +114,7 @@ def build_reason_text(
         elif temperature_c > t_high:
             notes.append(f"suhu agak hangat ({temperature_c:.1f} °C)")
         else:
-            notes.append(f"suhu cukup sejuk ({temperature_c:.1f} °C)")
+            notes.append(f"suhu agak dingin ({temperature_c:.1f} °C)")
 
     if humidity_pct is not None:
         if 40.0 <= humidity_pct <= 60.0:
@@ -112,12 +123,20 @@ def build_reason_text(
             notes.append(f"kelembapan {humidity_pct:.0f} %RH")
 
     if illuminance_lux is not None:
-        if 300.0 <= illuminance_lux <= 500.0:
-            notes.append(f"pencahayaan baik ({illuminance_lux:.0f} lux)")
+        if illuminance_lux < MIN_USABLE_LUX:
+            notes.append(f"ruangan terlalu gelap ({illuminance_lux:.1f} lux)")
+        elif illuminance_lux < 30.0:
+            notes.append(f"pencahayaan redup ({illuminance_lux:.1f} lux, butuh lampu tambahan)")
+        elif illuminance_lux < 100.0:
+            notes.append(
+                f"cahaya ambient cukup untuk layar ({illuminance_lux:.1f} lux; nyalakan lampu meja untuk membaca kertas)"
+            )
         elif illuminance_lux < 300.0:
-            notes.append(f"pencahayaan kurang ({illuminance_lux:.0f} lux)")
+            notes.append(f"pencahayaan baik ({illuminance_lux:.0f} lux)")
+        elif illuminance_lux <= 500.0:
+            notes.append(f"pencahayaan optimal ({illuminance_lux:.0f} lux)")
         else:
-            notes.append(f"pencahayaan terang ({illuminance_lux:.0f} lux)")
+            notes.append(f"pencahayaan terlalu terang ({illuminance_lux:.0f} lux)")
 
     if noise_dba is not None:
         if noise_dba <= 35.0:
@@ -199,8 +218,15 @@ def group_best_windows(
         windows.sort(key=lambda w: w["averageScore"], reverse=True)
         return windows, True
 
-    # Jika tidak ada slot yang memenuhi ambang >= 75, kembalikan 1 slot terbaik sebagai alternatif
+    # Jika tidak ada slot yang memenuhi ambang rekomendasi, prioritaskan slot non-ekstrem
     if slots:
-        best_single = max(slots, key=lambda s: s["suitabilityScore"])
+        non_extreme = [
+            s for s in slots
+            if not has_extreme_parameter(
+                s["temperatureC"], s["illuminanceLux"], s["estimatedNoiseDba"], ventilation_type
+            )
+        ]
+        candidates = non_extreme if non_extreme else slots
+        best_single = max(candidates, key=lambda s: s["suitabilityScore"])
         _flush_group([best_single], is_fallback=True)
     return windows, False

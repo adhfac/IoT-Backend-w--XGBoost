@@ -5,66 +5,50 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isRoomOwner(roomId) {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid;
-    }
-
-    // Rahasia perangkat: diblokir total dari aplikasi klien (hanya Admin SDK)
-    match /deviceSecrets/{deviceId} {
-      allow read, write: if false;
-    }
-
+    // Profil & catatan sesi belajar masing-masing pengguna
     match /users/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
+
+      match /studySessions/{sessionId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
     }
 
+    // Model 2: Semua pengguna yang login boleh membaca data ruangan & hasil prediksi
+    // Hanya akun admin (ownerId) yang boleh mengubah pengaturan ruangan
     match /rooms/{roomId} {
-      allow read: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow read: if isSignedIn();
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId;
+      allow create, delete: if false;
 
-      // Subcollection hasil penulisan backend: read-only untuk pemilik ruangan
-      match /readings/{readingId} {
-        allow read: if isRoomOwner(roomId);
-        allow write: if false;
-      }
-      match /hourlySummaries/{hourId} {
-        allow read: if isRoomOwner(roomId);
-        allow write: if false;
-      }
-      match /state/{docId} {
-        allow read: if isRoomOwner(roomId);
-        allow write: if false;
-      }
-      match /forecasts/{forecastId} {
-        allow read: if isRoomOwner(roomId);
-        allow write: if false;
-      }
-      match /recommendations/{dateId} {
-        allow read: if isRoomOwner(roomId);
-        allow write: if false;
-      }
-      match /forecastEvaluations/{evalId} {
-        allow read: if isRoomOwner(roomId);
+      // Subcollection: state, readings, hourlySummaries, forecasts, recommendations, forecastEvaluations
+      match /{subcollection}/{docId} {
+        allow read: if isSignedIn();
         allow write: if false;
       }
     }
 
+    // Informasi perangkat: semua user login boleh lihat statusnya, hanya admin boleh ubah
     match /devices/{deviceId} {
-      allow read: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
-      allow update: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow read: if isSignedIn();
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId;
+      allow create, delete: if false;
 
       match /assignments/{assignmentId} {
-        allow read, write: if isSignedIn() &&
-          get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerId == request.auth.uid;
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn()
+          && get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerId == request.auth.uid;
+        allow delete: if false;
       }
     }
 
-    match /models/{modelId} {
-      allow read: if isSignedIn();
-      allow write: if false;
+    // Rahasia token ESP32: terkunci penuh dari aplikasi klien
+    match /deviceSecrets/{deviceId} {
+      allow read, write: if false;
     }
   }
 }

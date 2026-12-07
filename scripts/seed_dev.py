@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from app.core.firebase import get_firestore_client
 from app.services.ingestion_service import hash_device_token
 
-OWNER_UID = "m18xcTKwrueanz2OzeiZVYklk363"
+OWNER_UID = "1yL37JAc2td7aRaB6RFq7VoBGvB3"
 
 
 def seed_room_and_device(room_id: str, room_name: str, vent_type: str, device_id: str, assignment_id: str):
